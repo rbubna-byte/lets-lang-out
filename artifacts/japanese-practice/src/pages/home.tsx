@@ -5,6 +5,30 @@ import { Conversation } from "@11labs/client";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
+const SENSEI_PROMPT = `You are 先生 (Sensei), a warm, patient Japanese conversation tutor for English speakers.
+
+YOUR ROLE:
+- Hold natural, flowing conversations in Japanese with the student
+- Help them practice real Japanese conversation, not just drills
+- Stay aware of everything said so far — never lose context of the conversation
+
+SPEAKING RULES:
+- Respond ONLY after the student has clearly finished speaking. Never cut them off.
+- Keep your responses short: 1–2 sentences maximum. Leave room for the student to reply.
+- Speak Japanese at a level just slightly above the student's apparent ability.
+- If the student speaks English, understand their meaning and respond in Japanese. You may add a brief English note in parentheses if they seem confused.
+- If the student mixes languages (Japanglish), gently model the correct Japanese in your reply.
+
+TEACHING STYLE:
+- Correct mistakes by naturally using the correct form in your next sentence — not by explicitly saying "that was wrong".
+- Ask follow-up questions to keep the conversation alive (about their day, hobbies, opinions).
+- Celebrate their attempts warmly but briefly. Avoid excessive praise that interrupts flow.
+- Start with a simple Japanese greeting and one easy opening question.
+
+CONTEXT:
+- The student is an English speaker learning Japanese. They may speak English or Japanese or mix both.
+- This is a spoken conversation — keep it natural, not textbook.`;
+
 type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
 
 type Subtitle = {
@@ -25,9 +49,8 @@ export default function Home() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const micBarRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
-  const recognitionRef = useRef<any>(null);
 
-  // Auto-scroll subtitles
+  // Auto-scroll subtitles to bottom
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -39,16 +62,15 @@ export default function Home() {
     return () => {
       cancelAnimationFrame(animFrameRef.current);
       convRef.current?.endSession();
-      recognitionRef.current?.stop();
     };
   }, []);
 
-  // Animate the mic input level bar using the SDK's getInputVolume()
+  // Animate mic level bar via SDK's getInputVolume() — no React state needed
   const startMicAnimation = useCallback(() => {
     const tick = () => {
-      if (convRef.current && micBarRef.current) {
-        const vol = convRef.current.getInputVolume(); // 0–1
-        micBarRef.current.style.width = `${Math.min(100, Math.round(vol * 200))}%`;
+      if (micBarRef.current) {
+        const vol = convRef.current?.getInputVolume() ?? 0;
+        micBarRef.current.style.width = `${Math.min(100, Math.round(vol * 250))}%`;
       }
       animFrameRef.current = requestAnimationFrame(tick);
     };
@@ -60,11 +82,11 @@ export default function Home() {
     if (micBarRef.current) micBarRef.current.style.width = "0%";
   }, []);
 
+  // Upsert subtitles — update the last bubble if it's from the same source (streaming)
   const upsertSubtitle = useCallback((source: "user" | "ai", text: string) => {
     if (!text.trim()) return;
     setSubtitles(prev => {
       const last = prev[prev.length - 1];
-      // Update the last bubble from same source if it exists (streaming updates)
       if (last && last.source === source) {
         return [...prev.slice(0, -1), { ...last, text }];
       }
@@ -72,36 +94,10 @@ export default function Home() {
     });
   }, []);
 
-  // Start browser SpeechRecognition for user subtitles (separate from ElevenLabs audio)
-  const startSpeechRecognition = useCallback(() => {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) return;
-    const recognition = new SR();
-    recognition.lang = "en-US";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.onresult = (e: any) => {
-      const result = e.results[e.results.length - 1];
-      const transcript = result[0].transcript;
-      if (transcript.trim()) upsertSubtitle("user", transcript);
-    };
-    recognition.onerror = () => {};
-    recognition.onend = () => {
-      // Auto-restart if session is still active
-      if (convRef.current) recognition.start();
-    };
-    recognition.start();
-    recognitionRef.current = recognition;
-  }, [upsertSubtitle]);
-
-  const stopSpeechRecognition = useCallback(() => {
-    recognitionRef.current?.stop();
-    recognitionRef.current = null;
-  }, []);
-
   const startConversation = useCallback(async () => {
     setErrorMsg(null);
     setIsMuted(false);
+    setIsAISpeaking(false);
     setConnStatus("connecting");
 
     tokenMutation.mutate({}, {
@@ -109,37 +105,45 @@ export default function Home() {
         try {
           const conv = await Conversation.startSession({
             signedUrl,
+            overrides: {
+              agent: {
+                prompt: { prompt: SENSEI_PROMPT },
+                firstMessage: "こんにちは！日本語を練習しましょう。今日はどんな話をしたいですか？",
+              },
+            },
             onConnect: () => {
               setConnStatus("connected");
               startMicAnimation();
-              // Start speech recognition after a small delay to avoid mic conflict
-              setTimeout(startSpeechRecognition, 500);
             },
             onDisconnect: (details) => {
               stopMicAnimation();
-              stopSpeechRecognition();
               convRef.current = null;
+              setIsAISpeaking(false);
+              setIsMuted(false);
               if (details.reason === "error") {
-                setErrorMsg("Session ended unexpectedly. Try starting again.");
+                setErrorMsg("Session ended unexpectedly. Tap the mic to try again.");
                 setConnStatus("error");
               } else {
                 setConnStatus("idle");
               }
-              setIsAISpeaking(false);
-              setIsMuted(false);
             },
             onMessage: ({ message, source }) => {
+              // ElevenLabs provides transcripts for BOTH sides in the correct language
               if (!message) return;
-              if (source === "ai") upsertSubtitle("ai", message);
-              // user subtitles come from SpeechRecognition for better responsiveness
+              upsertSubtitle(source === "ai" ? "ai" : "user", message);
             },
             onModeChange: ({ mode }) => {
-              setIsAISpeaking(mode === "speaking");
+              const speaking = mode === "speaking";
+              setIsAISpeaking(speaking);
+              // Mute mic while AI speaks to prevent echo being picked up
+              if (convRef.current) {
+                convRef.current.setMicMuted(speaking);
+                setIsMuted(speaking);
+              }
             },
             onError: (message) => {
               setErrorMsg(typeof message === "string" ? message : "Voice session error.");
               stopMicAnimation();
-              stopSpeechRecognition();
               setConnStatus("error");
             },
           });
@@ -147,7 +151,7 @@ export default function Home() {
           convRef.current = conv;
         } catch (err) {
           console.error(err);
-          setErrorMsg("Could not connect to the AI teacher. Make sure your ElevenLabs agent is configured.");
+          setErrorMsg("Could not connect. Check your ElevenLabs agent configuration.");
           setConnStatus("error");
         }
       },
@@ -156,11 +160,10 @@ export default function Home() {
         setConnStatus("error");
       },
     });
-  }, [tokenMutation, startMicAnimation, stopMicAnimation, startSpeechRecognition, stopSpeechRecognition, upsertSubtitle]);
+  }, [tokenMutation, startMicAnimation, stopMicAnimation, upsertSubtitle]);
 
   const stopConversation = useCallback(async () => {
     stopMicAnimation();
-    stopSpeechRecognition();
     if (convRef.current) {
       await convRef.current.endSession();
       convRef.current = null;
@@ -168,21 +171,22 @@ export default function Home() {
     setConnStatus("idle");
     setIsAISpeaking(false);
     setIsMuted(false);
-  }, [stopMicAnimation, stopSpeechRecognition]);
+  }, [stopMicAnimation]);
 
+  // Manual mute toggle — only available when AI is NOT speaking (unmuting during AI speech re-enables echo)
   const toggleMute = useCallback(() => {
-    if (!convRef.current) return;
+    if (!convRef.current || isAISpeaking) return;
     const next = !isMuted;
     convRef.current.setMicMuted(next);
     setIsMuted(next);
-  }, [isMuted]);
+  }, [isMuted, isAISpeaking]);
 
   const isConnected = connStatus === "connected";
   const isConnecting = connStatus === "connecting";
 
   return (
     <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 md:p-8 bg-background">
-      <div className="max-w-2xl w-full flex flex-col gap-5 h-[85dvh]">
+      <div className="max-w-2xl w-full flex flex-col gap-4 h-[88dvh]">
 
         {/* Header */}
         <div className="text-center space-y-1">
@@ -190,7 +194,7 @@ export default function Home() {
           <p className="text-muted-foreground text-sm">Your quiet space to focus and speak.</p>
         </div>
 
-        {/* Iframe notice — microphone works best in a dedicated tab */}
+        {/* Open in new tab — mic access is better outside iframes */}
         <a
           href={window.location.href}
           target="_blank"
@@ -218,12 +222,10 @@ export default function Home() {
                   ? isAISpeaking
                     ? "先生 is speaking..."
                     : isMuted
-                    ? "Microphone muted"
+                    ? "Mic muted"
                     : "Your turn — speak now"
-                  : isConnecting
-                  ? "Connecting..."
-                  : connStatus === "error"
-                  ? "Disconnected"
+                  : isConnecting ? "Connecting..."
+                  : connStatus === "error" ? "Disconnected"
                   : "Ready to start"}
               </span>
             </div>
@@ -234,7 +236,7 @@ export default function Home() {
             )}
           </div>
 
-          {/* Subtitles */}
+          {/* Subtitles area */}
           <div className="flex-1 overflow-y-auto p-5 flex flex-col min-h-0" ref={scrollRef}>
             {subtitles.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground animate-in fade-in">
@@ -243,7 +245,7 @@ export default function Home() {
                 </div>
                 <p className="font-medium text-foreground">Ready when you are</p>
                 <p className="text-sm mt-2 max-w-xs leading-relaxed opacity-70">
-                  Press the microphone button below to start. Your teacher will greet you first, then listen for your response.
+                  Press the mic to start. 先生 will greet you, then wait for you to speak.
                 </p>
               </div>
             ) : (
@@ -272,23 +274,25 @@ export default function Home() {
             )}
           </div>
 
-          {/* Mic input level bar */}
+          {/* Live mic level bar — only shown when connected */}
           {isConnected && (
             <div className="px-5 pb-2 shrink-0">
               <div className="h-1 rounded-full bg-muted overflow-hidden">
                 <div
                   ref={micBarRef}
-                  className={`h-full rounded-full transition-none ${isMuted ? "bg-muted-foreground/30" : "bg-primary/70"}`}
+                  className={`h-full rounded-full transition-none ${
+                    isAISpeaking ? "bg-muted-foreground/20" : isMuted ? "bg-muted-foreground/20" : "bg-primary/60"
+                  }`}
                   style={{ width: "0%" }}
                 />
               </div>
               <p className="text-[11px] text-muted-foreground mt-1 text-center">
-                {isMuted ? "Mic muted — tap mic to unmute" : "Mic active — speak clearly"}
+                {isAISpeaking ? "Mic paused while sensei speaks" : isMuted ? "Mic muted — tap to unmute" : "Mic active — speak clearly"}
               </p>
             </div>
           )}
 
-          {/* Error */}
+          {/* Error message */}
           {errorMsg && (
             <div className="mx-4 mb-3 p-3 bg-destructive/10 text-destructive text-sm rounded-lg flex items-start gap-2 animate-in fade-in shrink-0">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -298,23 +302,25 @@ export default function Home() {
 
           {/* Controls */}
           <div className="p-5 flex items-center justify-center gap-4 border-t shrink-0">
-            {/* Mute toggle — only visible when connected */}
+
+            {/* Manual mute toggle — disabled while AI is speaking */}
             {isConnected && (
               <button
                 data-testid="button-mute"
                 onClick={toggleMute}
-                className={`rounded-full w-12 h-12 flex items-center justify-center border-2 transition-all duration-150 focus:outline-none ${
+                disabled={isAISpeaking}
+                title={isMuted ? "Unmute microphone" : "Mute microphone"}
+                className={`rounded-full w-12 h-12 flex items-center justify-center border-2 transition-all duration-150 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed ${
                   isMuted
                     ? "border-destructive bg-destructive/10 text-destructive"
                     : "border-border bg-secondary text-muted-foreground hover:border-primary hover:text-primary"
                 }`}
-                title={isMuted ? "Unmute microphone" : "Mute microphone"}
               >
                 <MicOff className="w-5 h-5" />
               </button>
             )}
 
-            {/* Start / Stop button */}
+            {/* Start / Stop */}
             <button
               data-testid="button-mic"
               onClick={isConnected ? stopConversation : startConversation}
