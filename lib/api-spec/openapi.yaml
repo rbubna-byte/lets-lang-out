@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Japanese practice app API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: conversation
+    description: ElevenLabs conversational AI
 paths:
   /healthz:
     get:
@@ -24,6 +26,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /conversation/token:
+    post:
+      operationId: getConversationToken
+      tags: [conversation]
+      summary: Get signed conversation token
+      description: Returns a signed URL for ElevenLabs WebSocket conversation
+      responses:
+        "200":
+          description: Signed conversation token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationToken"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +54,18 @@ components:
           type: string
       required:
         - status
-
+    ConversationToken:
+      type: object
+      properties:
+        signedUrl:
+          type: string
+          description: Signed WebSocket URL for ElevenLabs conversation
+      required:
+        - signedUrl
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
