@@ -1,44 +1,58 @@
-# [Project name]
+# 日本語 Practice
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A Japanese conversation practice app for English speakers — talk with an AI tutor powered by ElevenLabs voice, with live subtitles for both you and the AI.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API server (port 8080)
+- `pnpm --filter @workspace/japanese-practice run dev` — run the frontend
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
+- Frontend: React + Vite, TailwindCSS, shadcn/ui
 - API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
+- AI Voice: ElevenLabs Conversational AI (`@11labs/client`)
+- User speech subtitles: Browser Web Speech API (SpeechRecognition)
 - API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Build: esbuild (CJS bundle for API server)
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `lib/api-spec/openapi.yaml` — OpenAPI spec (source of truth for API contracts)
+- `artifacts/api-server/src/routes/conversation.ts` — ElevenLabs signed URL endpoint
+- `artifacts/japanese-practice/src/pages/home.tsx` — Main conversation UI
+- `artifacts/japanese-practice/src/index.css` — Theme (Calm Japanese Study Room palette)
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Backend proxies ElevenLabs API key: frontend requests a signed WebSocket URL from `/api/conversation/token`, never sees the raw API key
+- ElevenLabs Conversational AI handles the voice session over WebSocket; `@11labs/client` SDK wraps this
+- Browser SpeechRecognition API used for user speech → subtitles (en-US, continuous, interimResults)
+- Single-page app — no routing needed, entire experience on one screen
+- No database — this is a stateless, real-time voice app
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Start/stop conversation with a single microphone button
+- AI Japanese teacher responds via ElevenLabs voice
+- Live subtitles: user speech on the right ("あなた"), AI speech on the left ("先生")
+- Visual indicator when AI is speaking vs. listening
+- Connection state handling: disconnected, connecting, connected, error
+- Microphone permission error shown clearly to user
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Hackathon project — barebones is fine, no auth needed
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- `ELEVENLABS_API_KEY` and `ELEVENLABS_AGENT_ID` must be set as secrets for the voice to work
+- Google Fonts `@import url(...)` must be the very first line in `index.css` — before `@import "tailwindcss"`
+- The ElevenLabs agent must be configured in the ElevenLabs dashboard (set language to Japanese)
 
 ## Pointers
 
