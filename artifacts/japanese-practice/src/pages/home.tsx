@@ -21,13 +21,11 @@ TEACHING STYLE:
 - Correct mistakes by naturally using the correct form in your next sentence.
 - Ask follow-up questions to keep the conversation alive.
 - Celebrate attempts warmly but briefly.
-- Start with a simple Japanese greeting and one easy opening question.
-- Occasionally, after your spoken response, append a concise grammar note in this exact format on a new line: [NOTE: brief explanation under 12 words]. Example: [NOTE: は (wa) marks the topic; が (ga) marks the subject]`;
+- Start with a simple Japanese greeting and one easy opening question.`;
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
 
 type Subtitle = { id: string; source: "user" | "ai"; text: string };
-type GrammarNote = { id: string; text: string };
 
 function TeacherIllustration({ speaking }: { speaking: boolean }) {
   return (
@@ -145,15 +143,22 @@ export default function Home() {
   const [isMuted, setIsMuted] = useState(false);
   const [isAISpeaking, setIsAISpeaking] = useState(false);
   const [subtitles, setSubtitles] = useState<Subtitle[]>([]);
-  const [grammarNotes, setGrammarNotes] = useState<GrammarNote[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Rotating grammar note display — one note at a time, shown for ~4s then faded out
+  const [currentNote, setCurrentNote] = useState<string | null>(null);
+  const [noteVisible, setNoteVisible] = useState(false);
+  const noteQueueRef = useRef<string[]>([]);
+  const noteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noteShowingRef = useRef(false);
 
   const tokenMutation = useGetConversationToken();
   const convRef = useRef<Conversation | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const notesScrollRef = useRef<HTMLDivElement>(null);
   const micBarRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
+  const lastUserSpeechRef = useRef<string>("");
+  const lastAISpeechRef = useRef<string>("");
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -161,16 +166,37 @@ export default function Home() {
     }
   }, [subtitles]);
 
-  useEffect(() => {
-    if (notesScrollRef.current) {
-      notesScrollRef.current.scrollTop = notesScrollRef.current.scrollHeight;
+  // Advance to the next queued grammar note
+  const advanceNote = useCallback(() => {
+    const next = noteQueueRef.current.shift();
+    if (!next) {
+      noteShowingRef.current = false;
+      setNoteVisible(false);
+      setCurrentNote(null);
+      return;
     }
-  }, [grammarNotes]);
+    setCurrentNote(next);
+    setNoteVisible(true);
+    noteTimerRef.current = setTimeout(() => {
+      setNoteVisible(false);
+      // After fade-out (300ms), show next
+      noteTimerRef.current = setTimeout(advanceNote, 320);
+    }, 4000);
+  }, []);
+
+  const enqueueNote = useCallback((text: string) => {
+    noteQueueRef.current.push(text);
+    if (!noteShowingRef.current) {
+      noteShowingRef.current = true;
+      advanceNote();
+    }
+  }, [advanceNote]);
 
   useEffect(() => {
     return () => {
       cancelAnimationFrame(animFrameRef.current);
       convRef.current?.endSession();
+      if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
     };
   }, []);
 
@@ -190,30 +216,18 @@ export default function Home() {
     if (micBarRef.current) micBarRef.current.style.width = "0%";
   }, []);
 
-  const addSubtitle = useCallback((source: "user" | "ai", rawText: string) => {
-    if (!rawText.trim()) return;
+  const addSubtitle = useCallback((source: "user" | "ai", text: string) => {
+    if (!text.trim()) return;
 
-    let displayText = rawText;
-
-    if (source === "ai") {
-      const noteMatch = rawText.match(/\[NOTE:\s*([^\]]+)\]/i);
-      if (noteMatch) {
-        const note = noteMatch[1].trim();
-        setGrammarNotes(prev => [
-          ...prev.slice(-7),
-          { id: `note-${Date.now()}-${Math.random()}`, text: note },
-        ]);
-        displayText = rawText.replace(/\[NOTE:[^\]]+\]/gi, "").trim();
-      }
-    }
-
-    if (!displayText) return;
+    // Track last utterances so we can generate a grammar note after each AI turn
+    if (source === "user") lastUserSpeechRef.current = text;
+    if (source === "ai")   lastAISpeechRef.current  = text;
 
     setSubtitles(prev => {
       const entry: Subtitle = {
         id: `${source}-${Date.now()}-${Math.random()}`,
         source,
-        text: displayText,
+        text,
       };
       const last = prev[prev.length - 1];
       if (source === "user" && last?.source === "ai") {
@@ -222,6 +236,22 @@ export default function Home() {
       return [...prev, entry];
     });
   }, []);
+
+  // Called after each AI response — fires a background grammar note request (never voiced)
+  const fetchGrammarNote = useCallback(async (userSpeech: string, aiResponse: string) => {
+    try {
+      const res = await fetch("/api/conversation/grammar-note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userSpeech, aiResponse }),
+      });
+      if (!res.ok) return;
+      const { note } = await res.json() as { note: string | null };
+      if (note) enqueueNote(note);
+    } catch {
+      // Grammar notes are best-effort — never crash the main flow
+    }
+  }, [enqueueNote]);
 
   const startConversation = useCallback(async () => {
     setErrorMsg(null);
@@ -259,7 +289,12 @@ export default function Home() {
             },
             onMessage: ({ message, source }) => {
               if (!message) return;
-              addSubtitle(source === "ai" ? "ai" : "user", message);
+              const side = source === "ai" ? "ai" : "user";
+              addSubtitle(side, message);
+              // After the AI speaks, fire a silent background request to generate a grammar note
+              if (side === "ai") {
+                fetchGrammarNote(lastUserSpeechRef.current, message);
+              }
             },
             onModeChange: ({ mode }) => {
               const speaking = mode === "speaking";
@@ -298,7 +333,7 @@ export default function Home() {
         setConnStatus("error");
       },
     });
-  }, [tokenMutation, startMicAnimation, stopMicAnimation, addSubtitle]);
+  }, [tokenMutation, startMicAnimation, stopMicAnimation, addSubtitle, fetchGrammarNote]);
 
   const stopConversation = useCallback(async () => {
     stopMicAnimation();
@@ -412,36 +447,35 @@ export default function Home() {
                  border: "2px solid hsl(45, 60%, 72%)",
                }}>
             {/* Red margin line */}
-            <div className="flex">
-              <div className="w-5 shrink-0" style={{ background: "rgba(239,68,68,0.25)", borderRight: "1.5px solid rgba(239,68,68,0.5)" }} />
-              <div className="flex-1">
-                <div className="px-3 pt-2 pb-1 border-b flex items-center gap-1.5"
+            <div className="flex h-full">
+              <div className="w-5 shrink-0" style={{ background: "rgba(239,68,68,0.22)", borderRight: "1.5px solid rgba(239,68,68,0.45)" }} />
+              <div className="flex-1 flex flex-col">
+                <div className="px-3 pt-2 pb-1 border-b flex items-center gap-1.5 shrink-0"
                      style={{ borderColor: "hsl(45, 50%, 78%)" }}>
                   <span className="text-[10px] font-bold tracking-widest uppercase"
                         style={{ color: "hsl(30, 50%, 40%)" }}>
-                    📝 Grammar Notes
+                    📝 Grammar Note
                   </span>
                 </div>
-                <div
-                  ref={notesScrollRef}
-                  className="notepad-lines overflow-y-auto px-3 py-2 space-y-2"
-                  style={{ maxHeight: "140px", minHeight: "100px" }}
-                >
-                  {grammarNotes.length === 0 ? (
-                    <p className="text-[11px] italic leading-relaxed"
-                       style={{ color: "hsl(30, 35%, 55%)" }}>
-                      Grammar tips will appear here as you practice…
+                {/* Single rotating note — fades in, shows 4s, fades out */}
+                <div className="notepad-lines flex-1 px-3 py-3 flex items-center"
+                     style={{ minHeight: "80px" }}>
+                  <p
+                    className="text-[12px] leading-relaxed font-medium w-full"
+                    style={{
+                      color: "hsl(220, 40%, 28%)",
+                      opacity: noteVisible ? 1 : 0,
+                      transition: "opacity 300ms ease-in-out",
+                      minHeight: "1.5em",
+                    }}
+                  >
+                    {currentNote ?? ""}
+                  </p>
+                  {!currentNote && (
+                    <p className="text-[11px] italic absolute"
+                       style={{ color: "hsl(30, 35%, 58%)" }}>
+                      Tips appear as you practice…
                     </p>
-                  ) : (
-                    grammarNotes.map(note => (
-                      <p
-                        key={note.id}
-                        className="text-[11px] leading-relaxed font-medium animate-in fade-in slide-in-from-bottom-1 duration-300"
-                        style={{ color: "hsl(220, 40%, 25%)" }}
-                      >
-                        · {note.text}
-                      </p>
-                    ))
                   )}
                 </div>
               </div>
