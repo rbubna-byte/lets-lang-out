@@ -3,25 +3,38 @@ import { Mic, MicOff, Loader2, Volume2, AlertCircle, ExternalLink, BookOpen } fr
 import { useGetConversationToken } from "@workspace/api-client-react";
 import { Conversation } from "@11labs/client";
 
-const TUTOR_PROMPT = `You are a warm, patient language tutor for English speakers learning Japanese.
+const LANGUAGES = [
+  { code: "ja", name: "Japanese",  flag: "🇯🇵", teacher: "Sensei",     aiInitial: "先", userInitial: "あ" },
+  { code: "zh", name: "Chinese",   flag: "🇨🇳", teacher: "Lǎoshī",    aiInitial: "老", userInitial: "我" },
+  { code: "hi", name: "Hindi",     flag: "🇮🇳", teacher: "Guruji",    aiInitial: "गु", userInitial: "मैं" },
+  { code: "fr", name: "French",    flag: "🇫🇷", teacher: "Professeur", aiInitial: "Fr", userInitial: "Je" },
+  { code: "ko", name: "Korean",    flag: "🇰🇷", teacher: "Seonsaeng", aiInitial: "선", userInitial: "나" },
+  { code: "ru", name: "Russian",   flag: "🇷🇺", teacher: "Uchitel",   aiInitial: "Уч", userInitial: "Я"  },
+] as const;
+
+type LangCode = typeof LANGUAGES[number]["code"];
+
+function getTutorPrompt(langName: string): string {
+  return `You are a warm, patient language tutor for English speakers learning ${langName}.
 
 YOUR ROLE:
-- Hold natural, flowing conversations in Japanese with the student
-- Help them practice real Japanese conversation, not just drills
+- Hold natural, flowing conversations in ${langName} with the student
+- Help them practice real ${langName} conversation, not just drills
 - Stay aware of everything said so far — never lose context of the conversation
 
 SPEAKING RULES:
 - Respond ONLY after the student has clearly finished speaking. Never cut them off.
 - Keep your responses short: 1–2 sentences maximum. Leave room for the student to reply.
-- Speak Japanese at a level just slightly above the student's apparent ability.
-- If the student speaks English, understand their meaning and respond in Japanese. You may add a brief English note in parentheses if they seem confused.
-- If the student mixes languages, gently model the correct Japanese in your reply.
+- Speak ${langName} at a level just slightly above the student's apparent ability.
+- If the student speaks English, understand their meaning and respond in ${langName}. You may add a brief English note in parentheses if they seem confused.
+- If the student mixes languages, gently model the correct ${langName} in your reply.
 
 TEACHING STYLE:
 - Correct mistakes by naturally using the correct form in your next sentence.
 - Ask follow-up questions to keep the conversation alive.
 - Celebrate attempts warmly but briefly.
-- Start with a simple Japanese greeting and one easy opening question.`;
+- Start with a simple ${langName} greeting and one easy opening question.`;
+}
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
 type Subtitle = { id: string; source: "user" | "ai"; text: string };
@@ -34,39 +47,27 @@ function TeacherAvatar({ speaking }: { speaking: boolean }) {
       style={speaking ? { animation: "teacher-speak 0.9s ease-in-out infinite" } : undefined}
       aria-hidden="true"
     >
-      {/* Body / shoulders */}
       <ellipse cx="40" cy="80" rx="22" ry="11" fill="#5b21b6" />
-      {/* Collar */}
       <path d="M28 72 L40 63 L52 72" fill="white" opacity="0.92" />
-      {/* Tie */}
       <polygon points="38,63 42,63 43,74 40,77 37,74" fill="#f87171" />
-      {/* Neck */}
       <rect x="34" y="53" width="12" height="12" rx="6" fill="#fcd9b5" />
-      {/* Head */}
       <circle cx="40" cy="37" r="27" fill="#fcd9b5" />
-      {/* Hair back */}
       <ellipse cx="40" cy="15" rx="27" ry="13" fill="#1c1008" />
       <ellipse cx="40" cy="24" rx="28" ry="10" fill="#1c1008" />
-      {/* Side hair */}
       <ellipse cx="14" cy="35" rx="5" ry="9" fill="#1c1008" />
       <ellipse cx="66" cy="35" rx="5" ry="9" fill="#1c1008" />
-      {/* Hair bun */}
       <circle cx="40" cy="7" r="9" fill="#1c1008" />
       <circle cx="40" cy="7" r="4" fill="#2d1f0e" />
-      {/* Glasses */}
       <circle cx="31" cy="38" r="7.5" fill="none" stroke="#6b4226" strokeWidth="2" />
       <circle cx="49" cy="38" r="7.5" fill="none" stroke="#6b4226" strokeWidth="2" />
       <line x1="38.5" y1="38" x2="41.5" y2="38" stroke="#6b4226" strokeWidth="1.8" />
       <line x1="23.5" y1="35.5" x2="18" y2="33" stroke="#6b4226" strokeWidth="1.8" />
       <line x1="56.5" y1="35.5" x2="62" y2="33" stroke="#6b4226" strokeWidth="1.8" />
-      {/* Eyes */}
       <circle cx="31" cy="38" r="4.5" fill="#1c1008" />
       <circle cx="49" cy="38" r="4.5" fill="#1c1008" />
       <circle cx="32.8" cy="36.2" r="1.6" fill="white" />
       <circle cx="50.8" cy="36.2" r="1.6" fill="white" />
-      {/* Smile */}
       <path d="M32 48 Q40 55 48 48" stroke="#c47b59" fill="none" strokeWidth="2.2" strokeLinecap="round" />
-      {/* Blush */}
       <ellipse cx="19" cy="44" rx="6" ry="4" fill="#fda4af" opacity="0.55" />
       <ellipse cx="61" cy="44" rx="6" ry="4" fill="#fda4af" opacity="0.55" />
     </svg>
@@ -74,6 +75,7 @@ function TeacherAvatar({ speaking }: { speaking: boolean }) {
 }
 
 export default function Home() {
+  const [selectedLang, setSelectedLang] = useState<LangCode>("ja");
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("idle");
   const [isMuted, setIsMuted] = useState(false);
   const [isAISpeaking, setIsAISpeaking] = useState(false);
@@ -93,6 +95,8 @@ export default function Home() {
   const animFrameRef = useRef<number>(0);
   const lastUserSpeechRef = useRef<string>("");
   const lastAISpeechRef = useRef<string>("");
+
+  const lang = LANGUAGES.find(l => l.code === selectedLang) ?? LANGUAGES[0];
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -192,7 +196,7 @@ export default function Home() {
               setConnStatus("connected");
               startMicAnimation();
               setTimeout(() => {
-                convRef.current?.sendContextualUpdate(TUTOR_PROMPT);
+                convRef.current?.sendContextualUpdate(getTutorPrompt(lang.name));
               }, 300);
             },
             onDisconnect: (details) => {
@@ -253,7 +257,7 @@ export default function Home() {
         setConnStatus("error");
       },
     });
-  }, [tokenMutation, startMicAnimation, stopMicAnimation, addSubtitle, fetchGrammarNote]);
+  }, [tokenMutation, startMicAnimation, stopMicAnimation, addSubtitle, fetchGrammarNote, lang]);
 
   const stopConversation = useCallback(async () => {
     stopMicAnimation();
@@ -264,6 +268,7 @@ export default function Home() {
     setConnStatus("idle");
     setIsAISpeaking(false);
     setIsMuted(false);
+    setSubtitles([]);
   }, [stopMicAnimation]);
 
   const toggleMute = useCallback(() => {
@@ -282,9 +287,11 @@ export default function Home() {
       style={{ background: "linear-gradient(145deg, hsl(240,18%,8%) 0%, hsl(250,22%,11%) 60%, hsl(260,18%,10%) 100%)" }}
     >
       {/* ── Header ── */}
-      <header className="shrink-0 flex items-center justify-between px-6 py-3.5 border-b"
+      <header className="shrink-0 flex items-center justify-between px-5 py-3 border-b gap-4"
               style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-        <div className="flex items-center gap-2.5">
+
+        {/* Logo */}
+        <div className="flex items-center gap-2.5 shrink-0">
           <div
             className="w-8 h-8 rounded-xl flex items-center justify-center shadow-lg"
             style={{ background: "linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)" }}
@@ -301,8 +308,33 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {/* Status pill */}
+        {/* Language selector — disabled during active session */}
+        <div className="flex items-center gap-1 flex-1 justify-center">
+          {LANGUAGES.map(l => (
+            <button
+              key={l.code}
+              onClick={() => !isConnected && !isConnecting && setSelectedLang(l.code)}
+              disabled={isConnected || isConnecting}
+              title={l.name}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 disabled:cursor-not-allowed"
+              style={selectedLang === l.code ? {
+                background: "rgba(99,102,241,0.25)",
+                color: "#c7d2fe",
+                border: "1px solid rgba(99,102,241,0.45)",
+              } : {
+                background: "transparent",
+                color: isConnected || isConnecting ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.45)",
+                border: "1px solid transparent",
+              }}
+            >
+              <span className="text-base leading-none">{l.flag}</span>
+              <span className="hidden sm:inline">{l.name}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Right: status + external link */}
+        <div className="flex items-center gap-2 shrink-0">
           <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all ${
             isConnected
               ? "bg-emerald-500/12 text-emerald-400 ring-1 ring-emerald-500/25"
@@ -318,17 +350,16 @@ export default function Home() {
               connStatus === "error" ? "bg-red-400" : "bg-white/20"
             }`} />
             {isConnected
-              ? isAISpeaking ? "Sensei speaking…" : isMuted ? "Mic muted" : "Your turn"
+              ? isAISpeaking ? "Speaking…" : isMuted ? "Muted" : "Your turn"
               : isConnecting ? "Connecting…"
-              : connStatus === "error" ? "Disconnected"
+              : connStatus === "error" ? "Error"
               : "Ready"}
           </div>
 
           {isConnected && isAISpeaking && (
-            <div className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs ring-1"
+            <div className="flex items-center gap-1 px-2 py-1 rounded-full text-xs ring-1"
                  style={{ background: "rgba(99,102,241,0.15)", color: "#a5b4fc", borderColor: "rgba(99,102,241,0.3)" }}>
               <Volume2 className="w-3 h-3" />
-              Speaking
             </div>
           )}
 
@@ -358,13 +389,12 @@ export default function Home() {
             boxShadow: "0 20px 60px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06)",
           }}
         >
-          {/* Card header row */}
+          {/* Card header */}
           <div
             className="shrink-0 flex items-center justify-between px-4 py-3 border-b"
             style={{ borderColor: "rgba(255,255,255,0.07)" }}
           >
             <div className="flex items-center gap-3">
-              {/* Small cute teacher avatar */}
               <div
                 className="shrink-0 rounded-full overflow-hidden"
                 style={{
@@ -381,15 +411,17 @@ export default function Home() {
                 <TeacherAvatar speaking={isAISpeaking} />
               </div>
               <div>
-                <p className="text-sm font-semibold text-white/90 leading-none">Sensei</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-semibold text-white/90 leading-none">{lang.teacher}</p>
+                  <span className="text-base leading-none">{lang.flag}</span>
+                </div>
                 <p className="text-[10px] mt-0.5 font-medium"
                    style={{ color: isAISpeaking ? "#a5b4fc" : "rgba(255,255,255,0.35)" }}>
-                  {isAISpeaking ? "Speaking…" : isConnected ? "Listening" : "Japanese Tutor"}
+                  {isAISpeaking ? "Speaking…" : isConnected ? "Listening" : `${lang.name} Tutor`}
                 </p>
               </div>
             </div>
 
-            {/* Mic input bar */}
             {isConnected && (
               <div className="flex items-center gap-2">
                 <div className="h-1.5 rounded-full overflow-hidden w-20"
@@ -412,14 +444,16 @@ export default function Home() {
             {subtitles.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center py-8">
                 <div
-                  className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4"
-                  style={{ background: "rgba(99,102,241,0.15)", border: "1px solid rgba(99,102,241,0.25)" }}
+                  className="text-4xl mb-4"
+                  style={{ filter: "drop-shadow(0 4px 12px rgba(99,102,241,0.4))" }}
                 >
-                  <Mic className="w-6 h-6" style={{ color: "#818cf8" }} />
+                  {lang.flag}
                 </div>
-                <p className="font-semibold text-base text-white/80 mb-1.5">Ready when you are</p>
+                <p className="font-semibold text-base text-white/80 mb-1.5">
+                  Practice {lang.name} with AI
+                </p>
                 <p className="text-sm leading-relaxed max-w-xs" style={{ color: "rgba(255,255,255,0.38)" }}>
-                  Tap the mic below to begin. Sensei will greet you in Japanese, then it's your turn.
+                  Tap the mic below to begin. {lang.teacher} will greet you, then it's your turn.
                 </p>
               </div>
             ) : (
@@ -430,7 +464,6 @@ export default function Home() {
                     sub.source === "user" ? "flex-row-reverse" : "flex-row"
                   }`}
                 >
-                  {/* Avatar dot */}
                   <div
                     className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold mt-0.5"
                     style={sub.source === "ai" ? {
@@ -442,12 +475,12 @@ export default function Home() {
                       border: "1px solid rgba(255,255,255,0.15)",
                     }}
                   >
-                    {sub.source === "ai" ? "先" : "あ"}
+                    {sub.source === "ai" ? lang.aiInitial : lang.userInitial}
                   </div>
                   <div className={`flex flex-col gap-0.5 max-w-[75%] ${sub.source === "user" ? "items-end" : "items-start"}`}>
                     <span className="text-[9px] font-semibold tracking-widest uppercase px-0.5"
                           style={{ color: sub.source === "ai" ? "#a5b4fc" : "rgba(255,255,255,0.35)" }}>
-                      {sub.source === "ai" ? "Sensei" : "You"}
+                      {sub.source === "ai" ? lang.teacher : "You"}
                     </span>
                     <div
                       className="px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed font-medium"
@@ -487,7 +520,6 @@ export default function Home() {
             className="shrink-0 flex items-center justify-center gap-4 px-5 py-4 border-t"
             style={{ borderColor: "rgba(255,255,255,0.07)" }}
           >
-            {/* Mute */}
             {isConnected && (
               <button
                 data-testid="button-mute"
@@ -509,7 +541,6 @@ export default function Home() {
               </button>
             )}
 
-            {/* Main mic button */}
             <button
               data-testid="button-mic"
               onClick={isConnected ? stopConversation : startConversation}
@@ -539,14 +570,14 @@ export default function Home() {
               style={{ color: "rgba(255,255,255,0.35)" }}
             >
               {isConnected
-                ? isAISpeaking ? "Sensei speaking…" : "Tap to end"
+                ? isAISpeaking ? `${lang.teacher} speaking…` : "Tap to end"
                 : isConnecting ? "Connecting…"
                 : "Tap to start"}
             </span>
           </div>
         </div>
 
-        {/* ── Grammar note strip ── */}
+        {/* Grammar note strip */}
         <div
           className="w-full shrink-0 rounded-xl overflow-hidden"
           style={{

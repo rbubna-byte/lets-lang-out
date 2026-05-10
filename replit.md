@@ -1,6 +1,6 @@
-# 日本語 Practice
+# LetsLangOut
 
-A Japanese conversation practice app for English speakers — talk with an AI tutor powered by ElevenLabs voice, with live subtitles for both you and the AI.
+A multi-language AI conversation practice app — talk with an AI tutor powered by ElevenLabs voice, with live subtitles and silent grammar tips. Supports Japanese, Chinese, Hindi, French, Korean, and Russian.
 
 ## Run & Operate
 
