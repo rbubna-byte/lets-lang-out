@@ -158,10 +158,20 @@ export default function Home() {
     if (source === "ai")   lastAISpeechRef.current  = text;
     setSubtitles(prev => {
       const entry: Subtitle = { id: `${source}-${Date.now()}-${Math.random()}`, source, text };
-      const last = prev[prev.length - 1];
-      if (source === "user" && last?.source === "ai") {
-        return [...prev.slice(0, -1), entry, last];
+
+      if (source === "user") {
+        // ElevenLabs often delivers AI transcript(s) before the user transcript.
+        // Walk back from the tail to find where the consecutive AI run starts,
+        // then insert the user message before ALL of them so order stays me→ai.
+        let insertAt = prev.length;
+        while (insertAt > 0 && prev[insertAt - 1].source === "ai") {
+          insertAt--;
+        }
+        if (insertAt < prev.length) {
+          return [...prev.slice(0, insertAt), entry, ...prev.slice(insertAt)];
+        }
       }
+
       return [...prev, entry];
     });
   }, []);
