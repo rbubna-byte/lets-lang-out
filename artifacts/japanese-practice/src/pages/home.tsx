@@ -82,14 +82,21 @@ export default function Home() {
     if (micBarRef.current) micBarRef.current.style.width = "0%";
   }, []);
 
-  // Always append a new subtitle — never replace previous ones.
-  // ElevenLabs sends user transcript first, then AI transcript, so order is preserved naturally.
+  // Add subtitle, correcting ElevenLabs' delivery order.
+  // ElevenLabs sends the AI transcript before the user transcript that triggered it,
+  // so if we get a user entry and the previous entry was AI, we swap them to restore
+  // the true chronological order (user spoke → AI responded).
   const addSubtitle = useCallback((source: "user" | "ai", text: string) => {
     if (!text.trim()) return;
-    setSubtitles(prev => [
-      ...prev,
-      { id: `${source}-${Date.now()}-${Math.random()}`, source, text },
-    ]);
+    setSubtitles(prev => {
+      const entry = { id: `${source}-${Date.now()}-${Math.random()}`, source, text };
+      const last = prev[prev.length - 1];
+      if (source === "user" && last?.source === "ai") {
+        // Swap: put user before the AI response that already arrived
+        return [...prev.slice(0, -1), entry, last];
+      }
+      return [...prev, entry];
+    });
   }, []);
 
   const startConversation = useCallback(async () => {
