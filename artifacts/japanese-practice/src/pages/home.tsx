@@ -105,23 +105,25 @@ export default function Home() {
         try {
           const conv = await Conversation.startSession({
             signedUrl,
-            overrides: {
-              agent: {
-                prompt: { prompt: SENSEI_PROMPT },
-                firstMessage: "こんにちは！日本語を練習しましょう。今日はどんな話をしたいですか？",
-              },
-            },
             onConnect: () => {
               setConnStatus("connected");
               startMicAnimation();
+              // Inject tutor context after connection — no dashboard override config needed
+              setTimeout(() => {
+                convRef.current?.sendContextualUpdate(SENSEI_PROMPT);
+              }, 300);
             },
             onDisconnect: (details) => {
               stopMicAnimation();
               convRef.current = null;
               setIsAISpeaking(false);
               setIsMuted(false);
+              console.log("ElevenLabs disconnect:", details);
               if (details.reason === "error") {
-                setErrorMsg("Session ended unexpectedly. Tap the mic to try again.");
+                const msg = "context" in details && (details.context as any)?.reason
+                  ? (details.context as any).reason
+                  : "Session ended unexpectedly.";
+                setErrorMsg(`${msg} Tap the mic to try again.`);
                 setConnStatus("error");
               } else {
                 setConnStatus("idle");
@@ -141,7 +143,11 @@ export default function Home() {
                 setIsMuted(speaking);
               }
             },
-            onError: (message) => {
+            onDebug: (info) => {
+              console.debug("ElevenLabs debug:", info);
+            },
+            onError: (message, context) => {
+              console.error("ElevenLabs error:", message, context);
               setErrorMsg(typeof message === "string" ? message : "Voice session error.");
               stopMicAnimation();
               setConnStatus("error");
