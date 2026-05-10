@@ -2,10 +2,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { Mic, MicOff, Loader2, Volume2, AlertCircle, ExternalLink } from "lucide-react";
 import { useGetConversationToken } from "@workspace/api-client-react";
 import { Conversation } from "@11labs/client";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 
-const SENSEI_PROMPT = `You are 先生 (Sensei), a warm, patient Japanese conversation tutor for English speakers.
+const TUTOR_PROMPT = `You are a warm, patient language tutor for English speakers learning Japanese.
 
 YOUR ROLE:
 - Hold natural, flowing conversations in Japanese with the student
@@ -17,47 +15,158 @@ SPEAKING RULES:
 - Keep your responses short: 1–2 sentences maximum. Leave room for the student to reply.
 - Speak Japanese at a level just slightly above the student's apparent ability.
 - If the student speaks English, understand their meaning and respond in Japanese. You may add a brief English note in parentheses if they seem confused.
-- If the student mixes languages (Japanglish), gently model the correct Japanese in your reply.
+- If the student mixes languages, gently model the correct Japanese in your reply.
 
 TEACHING STYLE:
-- Correct mistakes by naturally using the correct form in your next sentence — not by explicitly saying "that was wrong".
-- Ask follow-up questions to keep the conversation alive (about their day, hobbies, opinions).
-- Celebrate their attempts warmly but briefly. Avoid excessive praise that interrupts flow.
+- Correct mistakes by naturally using the correct form in your next sentence.
+- Ask follow-up questions to keep the conversation alive.
+- Celebrate attempts warmly but briefly.
 - Start with a simple Japanese greeting and one easy opening question.
-
-CONTEXT:
-- The student is an English speaker learning Japanese. They may speak English or Japanese or mix both.
-- This is a spoken conversation — keep it natural, not textbook.`;
+- Occasionally, after your spoken response, append a concise grammar note in this exact format on a new line: [NOTE: brief explanation under 12 words]. Example: [NOTE: は (wa) marks the topic; が (ga) marks the subject]`;
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "error";
 
-type Subtitle = {
-  id: string;
-  source: "user" | "ai";
-  text: string;
-};
+type Subtitle = { id: string; source: "user" | "ai"; text: string };
+type GrammarNote = { id: string; text: string };
+
+function TeacherIllustration({ speaking }: { speaking: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 220 340"
+      className="w-full h-full drop-shadow-xl"
+      style={speaking ? { animation: "teacher-speak 0.9s ease-in-out infinite" } : undefined}
+      aria-hidden="true"
+    >
+      {/* Floor shadow */}
+      <ellipse cx="105" cy="332" rx="65" ry="8" fill="rgba(0,0,0,0.22)" />
+
+      {/* Legs */}
+      <rect x="78" y="218" width="20" height="90" rx="10" fill="#1e293b" />
+      <rect x="106" y="218" width="20" height="90" rx="10" fill="#1e293b" />
+
+      {/* Shoes */}
+      <ellipse cx="88" cy="310" rx="18" ry="9" fill="#0f172a" />
+      <ellipse cx="116" cy="310" rx="18" ry="9" fill="#0f172a" />
+
+      {/* Body — blazer */}
+      <path
+        d="M62 102 C62 102 55 230 62 232 Q102 244 142 232 C148 230 142 102 142 102 Z"
+        fill="#6d28d9"
+      />
+
+      {/* Blazer lapels */}
+      <path d="M102 102 L93 128 L102 140 L111 128 Z" fill="white" opacity="0.9" />
+
+      {/* Tie */}
+      <polygon points="99,108 103,108 105,148 102,152 99,148" fill="#ef4444" />
+
+      {/* Left arm (resting down) */}
+      <path
+        d="M62 118 Q40 148 44 195"
+        stroke="#6d28d9"
+        fill="none"
+        strokeWidth="22"
+        strokeLinecap="round"
+      />
+      <circle cx="45" cy="197" r="12" fill="#f5c8a0" />
+
+      {/* Right arm pointing toward board */}
+      <g style={speaking ? { animation: "pointer-bob 0.9s ease-in-out infinite" } : undefined}>
+        <path
+          d="M142 115 Q172 100 196 115"
+          stroke="#6d28d9"
+          fill="none"
+          strokeWidth="22"
+          strokeLinecap="round"
+        />
+        {/* Hand */}
+        <circle cx="196" cy="117" r="12" fill="#f5c8a0" />
+        {/* Pointer stick */}
+        <line
+          x1="204"
+          y1="111"
+          x2="235"
+          y2="98"
+          stroke="#92400e"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+        {/* Pointer tip */}
+        <circle cx="236" cy="97" r="3" fill="#f59e0b" />
+      </g>
+
+      {/* Neck */}
+      <rect x="92" y="74" width="20" height="32" rx="10" fill="#f5c8a0" />
+
+      {/* Head */}
+      <circle cx="102" cy="62" r="38" fill="#f5c8a0" />
+
+      {/* Hair */}
+      <path
+        d="M66 55 Q64 18 102 12 Q140 18 138 55"
+        fill="#2d1f0e"
+      />
+      <ellipse cx="102" cy="24" rx="38" ry="20" fill="#2d1f0e" />
+      {/* Hair bun */}
+      <circle cx="102" cy="14" r="13" fill="#2d1f0e" />
+      <circle cx="102" cy="14" r="6" fill="#3b2a1a" />
+
+      {/* Glasses frames */}
+      <circle cx="90" cy="60" r="10" fill="none" stroke="#4b3621" strokeWidth="2.5" />
+      <circle cx="114" cy="60" r="10" fill="none" stroke="#4b3621" strokeWidth="2.5" />
+      <line x1="100" y1="60" x2="104" y2="60" stroke="#4b3621" strokeWidth="2.5" />
+      <line x1="80" y1="58" x2="74" y2="55" stroke="#4b3621" strokeWidth="2.5" />
+      <line x1="124" y1="58" x2="130" y2="55" stroke="#4b3621" strokeWidth="2.5" />
+
+      {/* Eyes (inside glasses) */}
+      <circle cx="90" cy="60" r="5" fill="#2d1f0e" />
+      <circle cx="114" cy="60" r="5" fill="#2d1f0e" />
+      <circle cx="92" cy="58" r="1.8" fill="white" />
+      <circle cx="116" cy="58" r="1.8" fill="white" />
+
+      {/* Smile */}
+      <path
+        d="M90 76 Q102 86 114 76"
+        stroke="#c47b59"
+        fill="none"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+
+      {/* Blush */}
+      <ellipse cx="78" cy="70" rx="7" ry="4" fill="#f9a8a8" opacity="0.45" />
+      <ellipse cx="126" cy="70" rx="7" ry="4" fill="#f9a8a8" opacity="0.45" />
+    </svg>
+  );
+}
 
 export default function Home() {
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("idle");
   const [isMuted, setIsMuted] = useState(false);
   const [isAISpeaking, setIsAISpeaking] = useState(false);
   const [subtitles, setSubtitles] = useState<Subtitle[]>([]);
+  const [grammarNotes, setGrammarNotes] = useState<GrammarNote[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const tokenMutation = useGetConversationToken();
   const convRef = useRef<Conversation | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const notesScrollRef = useRef<HTMLDivElement>(null);
   const micBarRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
 
-  // Auto-scroll subtitles to bottom
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [subtitles]);
 
-  // Cleanup on unmount
+  useEffect(() => {
+    if (notesScrollRef.current) {
+      notesScrollRef.current.scrollTop = notesScrollRef.current.scrollHeight;
+    }
+  }, [grammarNotes]);
+
   useEffect(() => {
     return () => {
       cancelAnimationFrame(animFrameRef.current);
@@ -65,7 +174,6 @@ export default function Home() {
     };
   }, []);
 
-  // Animate mic level bar via SDK's getInputVolume() — no React state needed
   const startMicAnimation = useCallback(() => {
     const tick = () => {
       if (micBarRef.current) {
@@ -82,17 +190,33 @@ export default function Home() {
     if (micBarRef.current) micBarRef.current.style.width = "0%";
   }, []);
 
-  // Add subtitle, correcting ElevenLabs' delivery order.
-  // ElevenLabs sends the AI transcript before the user transcript that triggered it,
-  // so if we get a user entry and the previous entry was AI, we swap them to restore
-  // the true chronological order (user spoke → AI responded).
-  const addSubtitle = useCallback((source: "user" | "ai", text: string) => {
-    if (!text.trim()) return;
+  const addSubtitle = useCallback((source: "user" | "ai", rawText: string) => {
+    if (!rawText.trim()) return;
+
+    let displayText = rawText;
+
+    if (source === "ai") {
+      const noteMatch = rawText.match(/\[NOTE:\s*([^\]]+)\]/i);
+      if (noteMatch) {
+        const note = noteMatch[1].trim();
+        setGrammarNotes(prev => [
+          ...prev.slice(-7),
+          { id: `note-${Date.now()}-${Math.random()}`, text: note },
+        ]);
+        displayText = rawText.replace(/\[NOTE:[^\]]+\]/gi, "").trim();
+      }
+    }
+
+    if (!displayText) return;
+
     setSubtitles(prev => {
-      const entry = { id: `${source}-${Date.now()}-${Math.random()}`, source, text };
+      const entry: Subtitle = {
+        id: `${source}-${Date.now()}-${Math.random()}`,
+        source,
+        text: displayText,
+      };
       const last = prev[prev.length - 1];
       if (source === "user" && last?.source === "ai") {
-        // Swap: put user before the AI response that already arrived
         return [...prev.slice(0, -1), entry, last];
       }
       return [...prev, entry];
@@ -113,9 +237,8 @@ export default function Home() {
             onConnect: () => {
               setConnStatus("connected");
               startMicAnimation();
-              // Inject tutor context after connection — no dashboard override config needed
               setTimeout(() => {
-                convRef.current?.sendContextualUpdate(SENSEI_PROMPT);
+                convRef.current?.sendContextualUpdate(TUTOR_PROMPT);
               }, 300);
             },
             onDisconnect: (details) => {
@@ -135,7 +258,6 @@ export default function Home() {
               }
             },
             onMessage: ({ message, source }) => {
-              // ElevenLabs sends user transcript first, then AI — order is correct
               if (!message) return;
               addSubtitle(source === "ai" ? "ai" : "user", message);
             },
@@ -143,12 +265,9 @@ export default function Home() {
               const speaking = mode === "speaking";
               setIsAISpeaking(speaking);
               if (speaking) {
-                // Mute mic immediately when AI starts speaking — prevents echo pickup
                 convRef.current?.setMicMuted(true);
                 setIsMuted(true);
               } else {
-                // Delay unmuting — gives speakers time to decay so the mic
-                // doesn't pick up the tail of the AI's voice and cause repeating
                 setTimeout(() => {
                   if (convRef.current) {
                     convRef.current.setMicMuted(false);
@@ -167,7 +286,6 @@ export default function Home() {
               setConnStatus("error");
             },
           });
-
           convRef.current = conv;
         } catch (err) {
           console.error(err);
@@ -193,7 +311,6 @@ export default function Home() {
     setIsMuted(false);
   }, [stopMicAnimation]);
 
-  // Manual mute toggle — only available when AI is NOT speaking (unmuting during AI speech re-enables echo)
   const toggleMute = useCallback(() => {
     if (!convRef.current || isAISpeaking) return;
     const next = !isMuted;
@@ -204,163 +321,308 @@ export default function Home() {
   const isConnected = connStatus === "connected";
   const isConnecting = connStatus === "connecting";
 
-  return (
-    <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 md:p-8 bg-background">
-      <div className="max-w-2xl w-full flex flex-col gap-4 h-[88dvh]">
+  const statusLabel = isConnected
+    ? isAISpeaking
+      ? "Sensei is speaking…"
+      : isMuted
+      ? "Mic muted"
+      : "Your turn — speak now"
+    : isConnecting
+    ? "Connecting…"
+    : connStatus === "error"
+    ? "Disconnected"
+    : "Ready to start";
 
-        {/* Header */}
-        <div className="text-center space-y-1">
-          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">日本語 Practice</h1>
-          <p className="text-muted-foreground text-sm">Your quiet space to focus and speak.</p>
+  return (
+    <div className="h-[100dvh] w-full flex flex-col overflow-hidden select-none"
+         style={{ background: "linear-gradient(160deg, hsl(225,28%,9%) 0%, hsl(230,22%,13%) 100%)" }}>
+
+      {/* ── Header ── */}
+      <header className="shrink-0 flex items-center justify-between px-6 py-3 border-b border-white/8">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shadow-lg">
+            <span className="text-white font-bold text-sm">語</span>
+          </div>
+          <div>
+            <h1 className="text-base font-bold tracking-tight text-white leading-none"
+                style={{ fontFamily: "var(--app-font-display)" }}>
+              Language Tutor
+            </h1>
+            <p className="text-[10px] text-white/40 font-medium tracking-wide uppercase mt-0.5">
+              AI Conversation Practice
+            </p>
+          </div>
         </div>
 
-        {/* Open in new tab — mic access is better outside iframes */}
-        <a
-          href={window.location.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-          data-testid="link-open-new-tab"
-        >
-          <ExternalLink className="w-3 h-3" />
-          For best microphone access, open in a new tab
-        </a>
+        <div className="flex items-center gap-3">
+          {/* Live status pill */}
+          <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all ${
+            isConnected
+              ? "bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30"
+              : isConnecting
+              ? "bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30"
+              : connStatus === "error"
+              ? "bg-red-500/15 text-red-400 ring-1 ring-red-500/30"
+              : "bg-white/8 text-white/40"
+          }`}>
+            <div className={`w-1.5 h-1.5 rounded-full ${
+              isConnected ? "bg-emerald-400 animate-pulse" :
+              isConnecting ? "bg-amber-400 animate-pulse" :
+              connStatus === "error" ? "bg-red-400" : "bg-white/25"
+            }`} />
+            {statusLabel}
+          </div>
 
-        {/* Main interface */}
-        <Card className="flex-1 flex flex-col overflow-hidden border shadow-sm bg-card/80 backdrop-blur min-h-0">
+          {isConnected && isAISpeaking && (
+            <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary/20 text-primary text-xs ring-1 ring-primary/30">
+              <Volume2 className="w-3 h-3" />
+              Speaking
+            </div>
+          )}
 
-          {/* Status bar */}
-          <div className="flex items-center justify-between px-4 py-3 border-b bg-card shrink-0">
-            <div className="flex items-center gap-2.5">
-              <div className={`w-2 h-2 rounded-full transition-colors ${
-                isConnected ? "bg-primary animate-pulse" :
-                isConnecting ? "bg-amber-400 animate-pulse" :
-                connStatus === "error" ? "bg-destructive" : "bg-muted-foreground/30"
-              }`} />
-              <span className="text-sm font-medium text-muted-foreground select-none">
+          <a
+            href={window.location.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open in new tab for best mic access"
+            className="text-white/30 hover:text-white/60 transition-colors"
+          >
+            <ExternalLink className="w-4 h-4" />
+          </a>
+        </div>
+      </header>
+
+      {/* ── Main classroom layout ── */}
+      <div className="flex-1 flex gap-5 p-5 min-h-0">
+
+        {/* ── LEFT: Teacher + Grammar Notes ── */}
+        <div className="w-56 shrink-0 flex flex-col gap-4 min-h-0">
+
+          {/* Teacher illustration */}
+          <div className="flex-1 flex items-end justify-center min-h-0 pb-1">
+            <div className="w-full" style={{ maxHeight: "320px" }}>
+              <TeacherIllustration speaking={isAISpeaking} />
+            </div>
+          </div>
+
+          {/* Grammar Notes — yellow notepad */}
+          <div className="shrink-0 rounded-xl overflow-hidden shadow-lg"
+               style={{
+                 background: "hsl(48, 85%, 90%)",
+                 border: "2px solid hsl(45, 60%, 72%)",
+               }}>
+            {/* Red margin line */}
+            <div className="flex">
+              <div className="w-5 shrink-0" style={{ background: "rgba(239,68,68,0.25)", borderRight: "1.5px solid rgba(239,68,68,0.5)" }} />
+              <div className="flex-1">
+                <div className="px-3 pt-2 pb-1 border-b flex items-center gap-1.5"
+                     style={{ borderColor: "hsl(45, 50%, 78%)" }}>
+                  <span className="text-[10px] font-bold tracking-widest uppercase"
+                        style={{ color: "hsl(30, 50%, 40%)" }}>
+                    📝 Grammar Notes
+                  </span>
+                </div>
+                <div
+                  ref={notesScrollRef}
+                  className="notepad-lines overflow-y-auto px-3 py-2 space-y-2"
+                  style={{ maxHeight: "140px", minHeight: "100px" }}
+                >
+                  {grammarNotes.length === 0 ? (
+                    <p className="text-[11px] italic leading-relaxed"
+                       style={{ color: "hsl(30, 35%, 55%)" }}>
+                      Grammar tips will appear here as you practice…
+                    </p>
+                  ) : (
+                    grammarNotes.map(note => (
+                      <p
+                        key={note.id}
+                        className="text-[11px] leading-relaxed font-medium animate-in fade-in slide-in-from-bottom-1 duration-300"
+                        style={{ color: "hsl(220, 40%, 25%)" }}
+                      >
+                        · {note.text}
+                      </p>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ── RIGHT: Whiteboard ── */}
+        <div className="flex-1 flex flex-col min-h-0 rounded-2xl overflow-hidden shadow-2xl"
+             style={{
+               background: "hsl(210, 30%, 18%)",
+               border: "3px solid hsl(30, 35%, 30%)",
+               boxShadow: "0 0 0 6px hsl(30, 30%, 22%), 0 20px 60px rgba(0,0,0,0.6)",
+             }}>
+
+          {/* Whiteboard tray at top */}
+          <div className="shrink-0 h-2.5 flex items-center gap-1 px-4"
+               style={{ background: "hsl(30, 35%, 26%)" }}>
+            {/* Marker tray markers */}
+            {["#3b82f6","#22c55e","#f59e0b","#ef4444"].map(c => (
+              <div key={c} className="w-5 h-1.5 rounded-full opacity-80" style={{ background: c }} />
+            ))}
+          </div>
+
+          {/* Whiteboard surface */}
+          <div className="flex-1 flex flex-col min-h-0"
+               style={{ background: "hsl(210, 22%, 96%)" }}>
+
+            {/* Corner label */}
+            <div className="shrink-0 flex items-center justify-between px-4 pt-2 pb-0">
+              <span className="text-[10px] font-bold tracking-wider uppercase opacity-30"
+                    style={{ color: "hsl(213, 50%, 50%)", fontFamily: "'Permanent Marker', cursive" }}>
+                Conversation
+              </span>
+              {isConnected && (
+                <div className="flex items-center gap-1.5 text-[10px] font-medium opacity-50"
+                     style={{ color: "hsl(213, 60%, 40%)" }}>
+                  <div className="h-1.5 rounded-full overflow-hidden w-16 bg-black/10">
+                    <div
+                      ref={micBarRef}
+                      className={`h-full rounded-full transition-none ${isAISpeaking || isMuted ? "opacity-30" : ""}`}
+                      style={{ width: "0%", background: "hsl(213, 80%, 55%)" }}
+                    />
+                  </div>
+                  {isAISpeaking ? "Sensei speaking" : isMuted ? "Mic muted" : "Mic active"}
+                </div>
+              )}
+            </div>
+
+            {/* Transcript area */}
+            <div
+              ref={scrollRef}
+              className="whiteboard-lines flex-1 overflow-y-auto px-6 py-3 min-h-0"
+            >
+              {subtitles.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center">
+                  <div className="w-16 h-16 rounded-full flex items-center justify-center mb-4"
+                       style={{ background: "hsl(213, 40%, 88%)" }}>
+                    <Mic className="w-7 h-7" style={{ color: "hsl(213, 70%, 55%)" }} />
+                  </div>
+                  <p className="font-semibold text-lg mb-1" style={{ color: "hsl(220, 25%, 35%)" }}>
+                    Ready when you are
+                  </p>
+                  <p className="text-sm max-w-xs leading-relaxed" style={{ color: "hsl(220, 15%, 55%)" }}>
+                    Press the mic button to start. Your teacher will greet you, then wait for you to speak.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {subtitles.map(sub => (
+                    <div
+                      key={sub.id}
+                      data-testid={`subtitle-${sub.source}`}
+                      className={`flex flex-col max-w-[76%] animate-in slide-in-from-bottom-2 fade-in duration-200 ${
+                        sub.source === "user" ? "self-end items-end" : "self-start items-start"
+                      }`}
+                    >
+                      <span className="text-[10px] font-semibold tracking-wide mb-1 px-1 uppercase opacity-60"
+                            style={{ color: sub.source === "user" ? "hsl(213, 70%, 40%)" : "hsl(262, 60%, 45%)" }}>
+                        {sub.source === "user" ? "You" : "Sensei"}
+                      </span>
+                      <div
+                        className="px-4 py-2.5 rounded-2xl text-sm leading-relaxed font-medium shadow-sm"
+                        style={sub.source === "user" ? {
+                          background: "hsl(213, 85%, 58%)",
+                          color: "white",
+                          borderBottomRightRadius: "4px",
+                        } : {
+                          background: "hsl(262, 60%, 58%)",
+                          color: "white",
+                          borderBottomLeftRadius: "4px",
+                        }}
+                      >
+                        {sub.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Error bar */}
+            {errorMsg && (
+              <div className="mx-4 mb-2 px-3 py-2 rounded-lg flex items-start gap-2 text-xs shrink-0"
+                   style={{ background: "hsl(0, 80%, 95%)", color: "hsl(0, 75%, 45%)", border: "1px solid hsl(0, 70%, 85%)" }}>
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <p>{errorMsg}</p>
+              </div>
+            )}
+
+            {/* Controls tray */}
+            <div className="shrink-0 px-5 py-4 flex items-center justify-center gap-4 border-t"
+                 style={{ borderColor: "hsl(213, 30%, 82%)", background: "hsl(213, 20%, 94%)" }}>
+
+              {/* Mute toggle */}
+              {isConnected && (
+                <button
+                  data-testid="button-mute"
+                  onClick={toggleMute}
+                  disabled={isAISpeaking}
+                  title={isMuted ? "Unmute" : "Mute"}
+                  className="w-11 h-11 rounded-full flex items-center justify-center border-2 transition-all focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+                  style={isMuted ? {
+                    borderColor: "hsl(0, 70%, 60%)",
+                    background: "hsl(0, 80%, 95%)",
+                    color: "hsl(0, 70%, 55%)",
+                  } : {
+                    borderColor: "hsl(213, 30%, 72%)",
+                    background: "white",
+                    color: "hsl(213, 40%, 55%)",
+                  }}
+                >
+                  <MicOff className="w-4.5 h-4.5" />
+                </button>
+              )}
+
+              {/* Start / Stop */}
+              <button
+                data-testid="button-mic"
+                onClick={isConnected ? stopConversation : startConversation}
+                disabled={isConnecting}
+                className="w-16 h-16 rounded-full flex items-center justify-center shadow-lg transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed hover:scale-105 active:scale-95"
+                style={isConnected ? {
+                  background: "hsl(0, 75%, 58%)",
+                  color: "white",
+                  boxShadow: "0 4px 20px rgba(220,38,38,0.4)",
+                } : {
+                  background: "hsl(213, 85%, 58%)",
+                  color: "white",
+                  boxShadow: "0 4px 20px rgba(59,130,246,0.4)",
+                }}
+              >
+                {isConnecting ? (
+                  <Loader2 className="w-7 h-7 animate-spin" />
+                ) : isConnected ? (
+                  <MicOff className="w-7 h-7" />
+                ) : (
+                  <Mic className="w-7 h-7" />
+                )}
+              </button>
+
+              <div className="text-[11px] font-medium w-28 leading-tight"
+                   style={{ color: "hsl(220, 20%, 50%)" }}>
                 {isConnected
                   ? isAISpeaking
-                    ? "先生 is speaking..."
-                    : isMuted
-                    ? "Mic muted"
-                    : "Your turn — speak now"
-                  : isConnecting ? "Connecting..."
-                  : connStatus === "error" ? "Disconnected"
-                  : "Ready to start"}
-              </span>
+                    ? "Sensei is speaking…"
+                    : "Tap to end session"
+                  : isConnecting
+                  ? "Connecting…"
+                  : "Tap to start"}
+              </div>
             </div>
-            {isConnected && isAISpeaking && (
-              <Badge variant="secondary" className="text-xs gap-1.5 animate-in fade-in zoom-in">
-                <Volume2 className="w-3 h-3" /> Speaking
-              </Badge>
-            )}
           </div>
 
-          {/* Subtitles area */}
-          <div className="flex-1 overflow-y-auto p-5 flex flex-col min-h-0" ref={scrollRef}>
-            {subtitles.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center text-muted-foreground animate-in fade-in">
-                <div className="w-16 h-16 rounded-full bg-secondary flex items-center justify-center mb-4">
-                  <Mic className="w-7 h-7 opacity-40" />
-                </div>
-                <p className="font-medium text-foreground">Ready when you are</p>
-                <p className="text-sm mt-2 max-w-xs leading-relaxed opacity-70">
-                  Press the mic to start. 先生 will greet you, then wait for you to speak.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {subtitles.map((sub) => (
-                  <div
-                    key={sub.id}
-                    data-testid={`subtitle-${sub.source}`}
-                    className={`flex flex-col max-w-[80%] animate-in slide-in-from-bottom-2 fade-in duration-200 ${
-                      sub.source === "user" ? "self-end items-end" : "self-start items-start"
-                    }`}
-                  >
-                    <span className="text-xs font-medium text-muted-foreground mb-1 px-1">
-                      {sub.source === "user" ? "あなた (You)" : "先生 (Sensei)"}
-                    </span>
-                    <div className={`px-4 py-3 rounded-2xl text-base leading-relaxed ${
-                      sub.source === "user"
-                        ? "bg-primary text-primary-foreground rounded-tr-sm"
-                        : "bg-secondary text-secondary-foreground rounded-tl-sm"
-                    }`}>
-                      {sub.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+          {/* Bottom tray / chalk rail */}
+          <div className="shrink-0 h-3 flex items-center"
+               style={{ background: "hsl(30, 35%, 26%)" }}>
+            <div className="ml-4 w-8 h-1.5 rounded opacity-70" style={{ background: "hsl(0,0%,90%)" }} />
+            <div className="ml-1 w-5 h-1.5 rounded opacity-50" style={{ background: "hsl(0,0%,88%)" }} />
           </div>
-
-          {/* Live mic level bar — only shown when connected */}
-          {isConnected && (
-            <div className="px-5 pb-2 shrink-0">
-              <div className="h-1 rounded-full bg-muted overflow-hidden">
-                <div
-                  ref={micBarRef}
-                  className={`h-full rounded-full transition-none ${
-                    isAISpeaking ? "bg-muted-foreground/20" : isMuted ? "bg-muted-foreground/20" : "bg-primary/60"
-                  }`}
-                  style={{ width: "0%" }}
-                />
-              </div>
-              <p className="text-[11px] text-muted-foreground mt-1 text-center">
-                {isAISpeaking ? "Mic paused while sensei speaks" : isMuted ? "Mic muted — tap to unmute" : "Mic active — speak clearly"}
-              </p>
-            </div>
-          )}
-
-          {/* Error message */}
-          {errorMsg && (
-            <div className="mx-4 mb-3 p-3 bg-destructive/10 text-destructive text-sm rounded-lg flex items-start gap-2 animate-in fade-in shrink-0">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <p>{errorMsg}</p>
-            </div>
-          )}
-
-          {/* Controls */}
-          <div className="p-5 flex items-center justify-center gap-4 border-t shrink-0">
-
-            {/* Manual mute toggle — disabled while AI is speaking */}
-            {isConnected && (
-              <button
-                data-testid="button-mute"
-                onClick={toggleMute}
-                disabled={isAISpeaking}
-                title={isMuted ? "Unmute microphone" : "Mute microphone"}
-                className={`rounded-full w-12 h-12 flex items-center justify-center border-2 transition-all duration-150 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed ${
-                  isMuted
-                    ? "border-destructive bg-destructive/10 text-destructive"
-                    : "border-border bg-secondary text-muted-foreground hover:border-primary hover:text-primary"
-                }`}
-              >
-                <MicOff className="w-5 h-5" />
-              </button>
-            )}
-
-            {/* Start / Stop */}
-            <button
-              data-testid="button-mic"
-              onClick={isConnected ? stopConversation : startConversation}
-              disabled={isConnecting}
-              className={`rounded-full w-20 h-20 flex items-center justify-center shadow-lg transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed ${
-                isConnected
-                  ? "bg-destructive hover:bg-destructive/90 text-white hover:scale-105 active:scale-95"
-                  : "bg-primary hover:bg-primary/90 text-white hover:scale-105 active:scale-95"
-              }`}
-            >
-              {isConnecting ? (
-                <Loader2 className="w-8 h-8 animate-spin" />
-              ) : isConnected ? (
-                <MicOff className="w-8 h-8" />
-              ) : (
-                <Mic className="w-8 h-8" />
-              )}
-            </button>
-          </div>
-        </Card>
+        </div>
       </div>
     </div>
   );
