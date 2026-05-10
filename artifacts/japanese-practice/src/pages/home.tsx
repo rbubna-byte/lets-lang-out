@@ -82,16 +82,14 @@ export default function Home() {
     if (micBarRef.current) micBarRef.current.style.width = "0%";
   }, []);
 
-  // Upsert subtitles — update the last bubble if it's from the same source (streaming)
-  const upsertSubtitle = useCallback((source: "user" | "ai", text: string) => {
+  // Always append a new subtitle — never replace previous ones.
+  // ElevenLabs sends user transcript first, then AI transcript, so order is preserved naturally.
+  const addSubtitle = useCallback((source: "user" | "ai", text: string) => {
     if (!text.trim()) return;
-    setSubtitles(prev => {
-      const last = prev[prev.length - 1];
-      if (last && last.source === source) {
-        return [...prev.slice(0, -1), { ...last, text }];
-      }
-      return [...prev, { id: `${source}-${Date.now()}`, source, text }];
-    });
+    setSubtitles(prev => [
+      ...prev,
+      { id: `${source}-${Date.now()}-${Math.random()}`, source, text },
+    ]);
   }, []);
 
   const startConversation = useCallback(async () => {
@@ -130,17 +128,26 @@ export default function Home() {
               }
             },
             onMessage: ({ message, source }) => {
-              // ElevenLabs provides transcripts for BOTH sides in the correct language
+              // ElevenLabs sends user transcript first, then AI — order is correct
               if (!message) return;
-              upsertSubtitle(source === "ai" ? "ai" : "user", message);
+              addSubtitle(source === "ai" ? "ai" : "user", message);
             },
             onModeChange: ({ mode }) => {
               const speaking = mode === "speaking";
               setIsAISpeaking(speaking);
-              // Mute mic while AI speaks to prevent echo being picked up
-              if (convRef.current) {
-                convRef.current.setMicMuted(speaking);
-                setIsMuted(speaking);
+              if (speaking) {
+                // Mute mic immediately when AI starts speaking — prevents echo pickup
+                convRef.current?.setMicMuted(true);
+                setIsMuted(true);
+              } else {
+                // Delay unmuting — gives speakers time to decay so the mic
+                // doesn't pick up the tail of the AI's voice and cause repeating
+                setTimeout(() => {
+                  if (convRef.current) {
+                    convRef.current.setMicMuted(false);
+                    setIsMuted(false);
+                  }
+                }, 800);
               }
             },
             onDebug: (info) => {
@@ -166,7 +173,7 @@ export default function Home() {
         setConnStatus("error");
       },
     });
-  }, [tokenMutation, startMicAnimation, stopMicAnimation, upsertSubtitle]);
+  }, [tokenMutation, startMicAnimation, stopMicAnimation, addSubtitle]);
 
   const stopConversation = useCallback(async () => {
     stopMicAnimation();
